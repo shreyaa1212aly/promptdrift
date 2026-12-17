@@ -235,6 +235,63 @@ def test_check_mode_keeps_base_ref_as_one_literal_argument(action_environment, m
     assert not (action_environment[1] / "OWNED").exists()
 
 
+def test_check_summary_reports_missing_scenarios_under_fail_policy(action_environment, monkeypatch):
+    monkeypatch.setenv("PROMPTDRIFT_MODE", "check")
+    data = {
+        "report": {},
+        "impact": {
+            "total_scenarios": 2,
+            "regressed": 0,
+            "improved": 0,
+            "unchanged": 1,
+            "changed_but_valid": 0,
+            "missing_scenarios": 1,
+            "not_evaluated": 0,
+            "impact_radius_percentage": 0.0,
+            "latency_pct_change": 0.0,
+            "cost_pct_change": 0.0,
+            "scenarios": [
+                {"scenario_id": "keep", "classification": "UNCHANGED"},
+                {"scenario_id": "deleted_@everyone", "classification": "MISSING"},
+            ],
+        },
+    }
+    outputs, _, markdown = action_environment[0](data, 1)
+    assert outputs["exit_code"] == "1"
+    assert "missing_tests policy: fail" in markdown
+    assert "| Missing scenarios | 1 |" in markdown
+    assert "deleted\\_@\u200beveryone: MISSING (policy failure)" in markdown
+    assert "@everyone" not in markdown
+
+
+def test_check_summary_reports_missing_scenarios_under_warn_policy(action_environment, monkeypatch):
+    monkeypatch.setenv("PROMPTDRIFT_MODE", "check")
+    data = {
+        "report": {},
+        "impact": {
+            "total_scenarios": 2,
+            "regressed": 0,
+            "improved": 0,
+            "unchanged": 1,
+            "changed_but_valid": 0,
+            "missing_scenarios": 1,
+            "not_evaluated": 0,
+            "impact_radius_percentage": 0.0,
+            "latency_pct_change": 0.0,
+            "cost_pct_change": 0.0,
+            "scenarios": [
+                {"scenario_id": "keep", "classification": "UNCHANGED"},
+                {"scenario_id": "deleted_case", "classification": "MISSING"},
+            ],
+        },
+    }
+    outputs, _, markdown = action_environment[0](data, 0)
+    assert outputs["exit_code"] == "0"
+    assert "warning: baseline test(s) missing" in markdown
+    assert "| Missing scenarios | 1 |" in markdown
+    assert "deleted\\_case: MISSING (warning)" in markdown
+
+
 def test_monitor_ignores_base_and_drops_raw_fields(action_environment, monkeypatch):
     monkeypatch.setenv("PROMPTDRIFT_BASE_REF", "malicious base")
     data = monitor_report()

@@ -181,8 +181,26 @@ def summary(data: dict, mode: str, code: int) -> str:
         lines += ["", "Diagnoses are evidence labels, not proof of a provider-side model change."]
     else:
         impact = data["impact"]
+        regressed_count = impact.get("regressed", 0)
+        missing_count = impact.get("missing_scenarios", 0)
+        has_regressed = type(regressed_count) in (int, float) and regressed_count > 0
+        has_missing = type(missing_count) in (int, float) and missing_count > 0
+        if code:
+            if has_regressed and has_missing:
+                headline = (
+                    "Check failed: behavioral regression(s) and missing baseline test(s) detected."
+                )
+            elif has_missing and not has_regressed:
+                headline = "Check failed: baseline test(s) missing from active suite (missing_tests policy: fail)."
+            else:
+                headline = "Check failed."
+        elif has_missing:
+            headline = "No behavioral regressions detected (warning: baseline test(s) missing from active suite)."
+        else:
+            headline = "No behavioral regressions detected."
+
         lines += [
-            "Check failed." if code else "No behavioral regressions detected.",
+            headline,
             "",
             "| Metric | Value |",
             "| --- | ---: |",
@@ -193,6 +211,7 @@ def summary(data: dict, mode: str, code: int) -> str:
             "improved",
             "unchanged",
             "changed_but_valid",
+            "missing_scenarios",
             "not_evaluated",
             "impact_radius_percentage",
             "latency_pct_change",
@@ -203,13 +222,24 @@ def summary(data: dict, mode: str, code: int) -> str:
             if type(value) not in (int, float):
                 value = "unavailable"
             lines.append(f"| {key.replace('_', ' ').capitalize()} | {value} |")
-        regressions = impact.get("scenarios", [])
-        if isinstance(regressions, list):
-            for case in regressions[:50]:
-                if isinstance(case, dict) and case.get("classification") == "REGRESSED":
-                    lines.append(
-                        f"- {safe_markdown(case.get('scenario_id', 'unnamed'))}: REGRESSED"
-                    )
+        scenarios = impact.get("scenarios", [])
+        if isinstance(scenarios, list):
+            regressed_cases = [
+                case
+                for case in scenarios
+                if isinstance(case, dict) and case.get("classification") == "REGRESSED"
+            ]
+            missing_cases = [
+                case
+                for case in scenarios
+                if isinstance(case, dict) and case.get("classification") == "MISSING"
+            ]
+            for case in regressed_cases[:50]:
+                lines.append(f"- {safe_markdown(case.get('scenario_id', 'unnamed'))}: REGRESSED")
+            if missing_cases:
+                label = "MISSING (policy failure)" if code else "MISSING (warning)"
+                for case in missing_cases[:50]:
+                    lines.append(f"- {safe_markdown(case.get('scenario_id', 'unnamed'))}: {label}")
     return "\n".join(lines) + "\n"
 
 
