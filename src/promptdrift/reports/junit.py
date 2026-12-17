@@ -44,17 +44,19 @@ def write_junit_xml(
     report: RegressionReport,
     path: Path,
     impact: ImpactRadiusReport | None = None,
-    missing_tests_policy: str = "warn",
+    missing_tests_policy: str | None = None,
 ) -> None:
     """Write a JUnit XML report from a PromptDrift regression report."""
     counts = report.counts
+    raw_policy = missing_tests_policy or getattr(impact, "missing_tests_policy", None)
+    effective_policy = raw_policy if raw_policy in ("warn", "fail") else None
     impact_scenarios = getattr(impact, "scenarios", []) if impact is not None else []
     missing_scenarios = [
         scenario
         for scenario in impact_scenarios
         if getattr(scenario, "classification", None) == "MISSING"
     ]
-    failing_missing = missing_scenarios if missing_tests_policy == "fail" else []
+    failing_missing = missing_scenarios if effective_policy == "fail" else []
 
     suite_attributes = {
         "name": "promptdrift",
@@ -78,11 +80,12 @@ def write_junit_xml(
             "changed_but_valid": impact.changed_but_valid,
             "regressed": impact.regressed,
             "missing_scenarios": getattr(impact, "missing_scenarios", 0),
-            "missing_tests_policy": missing_tests_policy,
             "impact_radius_percentage": impact.impact_radius_percentage,
             "latency_pct_change": impact.latency_pct_change,
             "cost_pct_change": impact.cost_pct_change,
         }
+        if effective_policy is not None:
+            impact_values["missing_tests_policy"] = effective_policy
         if missing_scenarios:
             impact_values["missing_scenario_ids"] = ", ".join(
                 scenario.scenario_id for scenario in missing_scenarios

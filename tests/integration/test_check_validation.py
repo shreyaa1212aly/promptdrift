@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import io
 import json
 import re
@@ -22,6 +23,11 @@ from promptdrift.engine.check import is_ci_environment, orchestrate_check
 from promptdrift.errors import BaselineError
 
 runner = CliRunner()
+ROOT = Path(__file__).resolve().parents[2]
+_ACTION_SPEC = importlib.util.spec_from_file_location("action_run", ROOT / "action" / "run.py")
+assert _ACTION_SPEC is not None and _ACTION_SPEC.loader is not None
+action_runner = importlib.util.module_from_spec(_ACTION_SPEC)
+_ACTION_SPEC.loader.exec_module(action_runner)
 
 
 def _plain_text(output: str) -> str:
@@ -336,6 +342,114 @@ class TestDeletedTestsPolicy:
         )
         assert fail_res.exit_code == 1
         assert "Missing Tests (Policy Failure)" in _plain_text(fail_res.output)
+
+    def test_warn_policy_with_deleted_test_and_failing_new_test(self, tmp_path, clean_local_env):
+        baseline_tests = [
+            {
+                "id": "test_a",
+                "prompt": "prompts/test_a.txt",
+                "assertions": [{"type": "exact_match", "value": "expected output"}],
+            }
+        ]
+        config_path = _write_suite(tmp_path, baseline_tests, policy={"missing_tests": "warn"})
+        assert runner.invoke(app, ["baseline", "--config", str(config_path)]).exit_code == 0
+
+        # Delete baseline test A and add failing new test B.
+        updated_tests = [
+            {
+                "id": "test_b",
+                "prompt": "prompts/test_b.txt",
+                "assertions": [{"type": "exact_match", "value": "expected output"}],
+            }
+        ]
+        _write_suite(
+            tmp_path,
+            updated_tests,
+            policy={"missing_tests": "warn"},
+            prompt_texts={"prompts/test_b.txt": "failing output"},
+        )
+
+        json_res = runner.invoke(app, ["check", "--config", str(config_path), "--json"])
+        assert json_res.exit_code == 1
+        data = json.loads(json_res.output)
+        assert data["impact"]["regressed"] == 0
+        assert data["impact"]["missing_scenarios"] == 1
+        assert data["impact"]["missing_tests_policy"] == "warn"
+        assert {s["scenario_id"]: s["classification"] for s in data["impact"]["scenarios"]} == {
+            "test_b": "NEW",
+            "test_a": "MISSING",
+        }
+
+        summary_md = action_runner.summary(data, "check", json_res.exit_code)
+        assert "missing_tests policy: fail" not in summary_md
+        assert "Missing Tests (Policy Failure)" not in summary_md
+        assert "test\\_a: Missing Tests (Warning)" in summary_md
+
+        term_res = runner.invoke(app, ["check", "--config", str(config_path)])
+        assert term_res.exit_code == 1
+        plain_term = _plain_text(term_res.output)
+        assert "Missing Tests (Warning)" in plain_term
+        assert "Missing Tests (Policy Failure)" not in plain_term
+        assert "test_a" in plain_term
+
+    def test_fail_policy_reports_failure_label_and_policy(self, tmp_path, clean_local_env):
+        config_path = self._setup_with_deleted_test(tmp_path, policy={"missing_tests": "fail"})
+
+        json_res = runner.invoke(app, ["check", "--config", str(config_path), "--json"])
+        assert json_res.exit_code == 1
+        data = json.loads(json_res.output)
+        assert data["impact"]["missing_tests_policy"] == "fail"
+        summary_md = action_runner.summary(data, "check", json_res.exit_code)
+        assert "missing_tests policy: fail" in summary_md
+        assert "deleted: Missing Tests (Policy Failure)" in summary_md
+
+        term_res = runner.invoke(app, ["check", "--config", str(config_path)])
+        assert term_res.exit_code == 1
+        plain_term = _plain_text(term_res.output)
+        assert "Missing Tests (Policy Failure)" in plain_term
+        assert "deleted" in plain_term
+
+    def test_cli_override_fail_over_yaml_warn_updates_all_reports(self, tmp_path, clean_local_env):
+        config_path = self._setup_with_deleted_test(tmp_path, policy={"missing_tests": "warn"})
+        junit_path = tmp_path / "reports" / "override.xml"
+
+        json_res = runner.invoke(
+            app,
+            [
+                "check",
+                "--config",
+                str(config_path),
+                "--missing-tests",
+                "fail",
+                "--json",
+                "--junit-xml",
+                str(junit_path),
+            ],
+        )
+        assert json_res.exit_code == 1
+        data = json.loads(json_res.output)
+        assert data["impact"]["missing_tests_policy"] == "fail"
+        summary_md = action_runner.summary(data, "check", json_res.exit_code)
+        assert "missing_tests policy: fail" in summary_md
+        assert "deleted: Missing Tests (Policy Failure)" in summary_md
+        assert "Missing Tests (Warning)" not in summary_md
+
+        root = ET.parse(junit_path).getroot()
+        suite = root.find("testsuite")
+        assert suite is not None
+        assert suite.attrib["failures"] == "1"
+        props = {
+            p.attrib["name"]: p.attrib["value"] for p in suite.findall("./properties/property")
+        }
+        assert props["missing_tests_policy"] == "fail"
+
+        term_res = runner.invoke(
+            app, ["check", "--config", str(config_path), "--missing-tests", "fail"]
+        )
+        assert term_res.exit_code == 1
+        plain_term = _plain_text(term_res.output)
+        assert "Missing Tests (Policy Failure)" in plain_term
+        assert "Missing Tests (Warning)" not in plain_term
 
     def test_deleted_tests_non_utf_console(self, tmp_path, clean_local_env, monkeypatch):
         config_path = self._setup_with_deleted_test(tmp_path, policy={"missing_tests": "fail"})

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Literal
 
 from promptdrift.engine.baseline import load_baseline
 from promptdrift.engine.runner import run_suite
@@ -45,6 +46,7 @@ def orchestrate_check(
     scenario_file: Path | None = None,
     selective: bool = True,
     require_baseline: bool | None = None,
+    missing_tests_policy: Literal["warn", "fail"] | None = None,
 ) -> tuple[RegressionReport, ImpactRadiusReport]:
     if base_ref and base_ref.startswith("-"):
         raise ConfigError("Git base refs must not start with '-'.")
@@ -105,6 +107,9 @@ def orchestrate_check(
     ]
     current_prompt_hash = git.compute_prompt_hash(prompt_paths)
 
+    resolved_missing_tests_policy: Literal["warn", "fail"] = missing_tests_policy or (
+        config.policy.missing_tests if config.policy else "warn"
+    )
     impact = calculate_impact_radius(
         report,
         baseline,
@@ -112,6 +117,7 @@ def orchestrate_check(
         skipped_ids=skipped_ids,
         current_git_sha=current_git_sha,
         current_prompt_hash=current_prompt_hash,
+        missing_tests_policy=resolved_missing_tests_policy,
     )
     active_config, _ = resolve_suite(config, config_path, scenario_file)
     save_snapshot(

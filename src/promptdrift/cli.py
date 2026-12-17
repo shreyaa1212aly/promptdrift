@@ -399,6 +399,7 @@ def check(
             config_path,
             base_ref=base,
             require_baseline=True if require_baseline else None,
+            missing_tests_policy=effective_missing_tests,
         )
         record_report(report, store_raw_output=loaded.baseline.store_raw_output)
         if junit_xml is not None:

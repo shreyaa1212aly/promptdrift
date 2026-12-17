@@ -23,7 +23,7 @@ def print_impact_report(
     report: ImpactRadiusReport,
     console: Console | None = None,
     *,
-    missing_tests_policy: str = "warn",
+    missing_tests_policy: str | None = None,
 ) -> None:
     console = console or Console()
     unicode_safe = _is_unicode_supported(console)
@@ -76,7 +76,8 @@ def print_impact_report(
 
     missing = [s for s in report.scenarios if s.classification == "MISSING"]
     if missing:
-        if missing_tests_policy == "fail":
+        effective_policy = missing_tests_policy or getattr(report, "missing_tests_policy", None)
+        if effective_policy == "fail":
             console.print("[bold red]Missing Tests (Policy Failure):[/bold red]")
             for s in missing:
                 console.print(f"  [red]{regressed_icon} {s.scenario_id}[/red]")
@@ -84,13 +85,21 @@ def print_impact_report(
             console.print(
                 "  [red]Restore deleted tests or regenerate the baseline with 'promptdrift baseline --force'.[/red]"
             )
-        else:
+        elif effective_policy == "warn":
             console.print("[bold yellow]Missing Tests (Warning):[/bold yellow]")
             for s in missing:
                 console.print(f"  [yellow]! {s.scenario_id}[/yellow]")
                 console.print(f"    {s.details}")
             console.print(
                 "  [dim]Restore deleted tests, run 'promptdrift baseline --force', or set 'policy.missing_tests: fail'.[/dim]"
+            )
+        else:
+            console.print("[bold]Missing Tests:[/bold]")
+            for s in missing:
+                console.print(f"  - {s.scenario_id}")
+                console.print(f"    {s.details}")
+            console.print(
+                "  [dim]Restore deleted tests or regenerate the baseline with 'promptdrift baseline --force'.[/dim]"
             )
         console.print()
 
