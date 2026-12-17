@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import subprocess
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
 import pytest
+import typer.main
 import yaml
 from rich.console import Console
 from typer.testing import CliRunner
@@ -20,6 +22,12 @@ from promptdrift.engine.check import is_ci_environment, orchestrate_check
 from promptdrift.errors import BaselineError
 
 runner = CliRunner()
+
+
+def _plain_text(output: str) -> str:
+    stripped = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", output)
+    return " ".join(stripped.split())
+
 
 CI_ENV_VARS = (
     "CI",
@@ -96,9 +104,10 @@ class TestMissingBaselineValidation:
 
         result = runner.invoke(app, ["check", "--config", str(config_path), "--require-baseline"])
         assert result.exit_code == 2
-        assert "Baseline file not found" in result.output
-        assert "--require-baseline" in result.output
-        assert "promptdrift baseline" in result.output
+        plain_output = _plain_text(result.output)
+        assert "Baseline file not found" in plain_output
+        assert "--require-baseline" in plain_output
+        assert "promptdrift baseline" in plain_output
         assert not calls
 
     def test_orchestrate_check_require_baseline_raises_before_provider_calls(
@@ -143,9 +152,10 @@ class TestMissingBaselineValidation:
 
         result = runner.invoke(app, ["check", "--config", str(config_path)])
         assert result.exit_code == 2
-        assert "Baseline file not found" in result.output
-        assert "CI" in result.output
-        assert "promptdrift baseline" in result.output
+        plain_output = _plain_text(result.output)
+        assert "Baseline file not found" in plain_output
+        assert "CI" in plain_output
+        assert "promptdrift baseline" in plain_output
         assert not calls
 
     @pytest.mark.parametrize(
@@ -219,9 +229,10 @@ class TestDeletedTestsPolicy:
 
         result = runner.invoke(app, ["check", "--config", str(config_path)])
         assert result.exit_code == 0, result.output
-        assert "1 missing" in result.output
-        assert "Missing Tests (Warning)" in result.output
-        assert "deleted" in result.output
+        plain = _plain_text(result.output)
+        assert "1 missing" in plain
+        assert "Missing Tests (Warning)" in plain
+        assert "deleted" in plain
 
         json_res = runner.invoke(app, ["check", "--config", str(config_path), "--json"])
         assert json_res.exit_code == 0, json_res.output
@@ -235,15 +246,16 @@ class TestDeletedTestsPolicy:
 
         result = runner.invoke(app, ["check", "--config", str(config_path)])
         assert result.exit_code == 0, result.output
-        assert "Missing Tests (Warning)" in result.output
-        assert "deleted" in result.output
+        plain = _plain_text(result.output)
+        assert "Missing Tests (Warning)" in plain
+        assert "deleted" in plain
 
     def test_deleted_tests_under_config_failure_policy(self, tmp_path, clean_local_env):
         config_path = self._setup_with_deleted_test(tmp_path, policy={"missing_tests": "fail"})
 
         result = runner.invoke(app, ["check", "--config", str(config_path)])
         assert result.exit_code == 1
-        normalized_output = " ".join(result.output.split())
+        normalized_output = _plain_text(result.output)
         assert "Missing Tests (Policy Failure)" in normalized_output
         assert "deleted" in normalized_output
         assert "promptdrift baseline --force" in normalized_output
@@ -316,14 +328,14 @@ class TestDeletedTestsPolicy:
             app, ["check", "--config", str(config_path), "--missing-tests", "warn"]
         )
         assert warn_res.exit_code == 0, warn_res.output
-        assert "Missing Tests (Warning)" in warn_res.output
+        assert "Missing Tests (Warning)" in _plain_text(warn_res.output)
 
         default_config = self._setup_with_deleted_test(tmp_path / "sub")
         fail_res = runner.invoke(
             app, ["check", "--config", str(default_config), "--missing-tests", "fail"]
         )
         assert fail_res.exit_code == 1
-        assert "Missing Tests (Policy Failure)" in fail_res.output
+        assert "Missing Tests (Policy Failure)" in _plain_text(fail_res.output)
 
     def test_deleted_tests_non_utf_console(self, tmp_path, clean_local_env, monkeypatch):
         config_path = self._setup_with_deleted_test(tmp_path, policy={"missing_tests": "fail"})
@@ -489,15 +501,21 @@ class TestValidAndRegressedBaselines:
 
         res = runner.invoke(app, ["check", "--config", str(config_path)])
         assert res.exit_code == 2
-        assert "Invalid baseline" in res.output
+        assert "Invalid baseline" in _plain_text(res.output)
 
 
 class TestCLIFlagsAndBackwardCompatibility:
     def test_check_help_documents_new_flags(self):
+        command = typer.main.get_command(app).commands["check"]
+        registered_opts = {opt for param in command.params for opt in param.opts}
+        assert "--require-baseline" in registered_opts
+        assert "--missing-tests" in registered_opts
+
         result = runner.invoke(app, ["check", "--help"])
         assert result.exit_code == 0
-        assert "--require-baseline" in result.output
-        assert "--missing-tests" in result.output
+        plain_output = _plain_text(result.output)
+        assert "--require-baseline" in plain_output
+        assert "--missing-tests" in plain_output
 
     def test_invalid_missing_tests_flag_is_rejected(self, tmp_path, clean_local_env):
         config_path = _write_suite(tmp_path, _default_tests()[:1])
@@ -505,7 +523,7 @@ class TestCLIFlagsAndBackwardCompatibility:
             app, ["check", "--config", str(config_path), "--missing-tests", "bogus"]
         )
         assert result.exit_code == 2
-        assert "Missing-tests policy must be either" in result.output
+        assert "Missing-tests policy must be either" in _plain_text(result.output)
 
     def test_accept_without_baseline_still_works_in_ci(
         self, tmp_path, clean_local_env, monkeypatch
